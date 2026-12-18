@@ -62,7 +62,8 @@ describe("saveTokens / loadTokens", () => {
     };
     saveTokens(data);
     const loaded = loadTokens();
-    expect((loaded?.ic3 as { secret: string }).secret).toBe("tok123");
+    expect(loaded).not.toBeNull();
+    expect((loaded!.ic3 as { secret: string }).secret).toBe("tok123");
   });
   it("returns null when missing", () => {
     // Remove the test dir so tokens file doesn't exist
