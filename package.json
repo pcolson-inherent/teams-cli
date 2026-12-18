@@ -1,7 +1,7 @@
 {
   "name": "teams-cli",
   "version": "1.1.0",
-  "description": "CLI for Microsoft Teams \u2014 list chats, read and send messages, search, and more.",
+  "description": "CLI for Microsoft Teams — list chats, read and send messages, search, and more.",
   "type": "module",
   "bin": {
     "teams": "dist/index.js",
@@ -53,10 +53,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
-    "@semantic-release/git": "^12.0.0",
+    "@semantic-release/git": "^11.0.1",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
-    "semantic-release": "^26.0.2",
+    "semantic-release": "^25.0.9",
     "tsup": "^9.0.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
