@@ -43,7 +43,9 @@ This is a TypeScript CLI for Microsoft Teams that talks directly to the internal
 - `pollMessages()` and `pollConversations()` use **delta sync** via `startTime` + `syncState` — first call anchors at current time (returns nothing), subsequent calls with the returned `syncState` URL return only new items
 - The `watch` command creates a new `ApiClient` per poll iteration (tokens may refresh between polls)
 - Members are at `/threads/{id}`, not `/conversations/{id}/members`
-- Activity feed reuses `getMessages()` with system conversation IDs (`48:notifications`, `48:mentions`, `48:calllogs`)
+- Activity feed reuses `getMessages()` with system conversation IDs (`48:notifications`, `48:mentions`, `48:calllogs`). Feed items have an empty `imdisplayname`: the real sender and source chat are in `properties.activity` (`sourceUserImDisplayName`, `sourceThreadTopic`, `activityContext.ClumpTitle`), sometimes as a JSON string — `formatMessage()` reads them and sets `chat`
+- Substrate search responses have switched from camelCase (`entitySets/resultSets/results`) to PascalCase (`EntitySets/ResultSets/Results`, hit data under `Source`); `parseSearchResults()` accepts both
+- `stripHtml()` strips tags, then decodes HTML entities (`&nbsp;`, `&quot;`, numeric…), then strips terminal control characters — in that order, so escaped markup stays text and `&#27;` cannot inject an escape
 - System conversations (ID prefix `48:`) are filtered out of chat listings
 - Login uses a **persistent browser profile** (`~/.teams-cli/browser-profile/`) so session cookies survive for silent token refresh
 - Expired tokens are automatically refreshed via headless Playwright before each command — no user interaction unless the session itself has expired

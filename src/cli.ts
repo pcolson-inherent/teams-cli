@@ -44,10 +44,10 @@ import {
   formatPerson,
   getConversationDisplayName,
   parseRecordings,
-  stripHtml,
+  parseSearchResults,
   transcriptFilename,
 } from "./formatting.js";
-import { assertSafeConversationId, sanitizeTerminal } from "./security.js";
+import { assertSafeConversationId } from "./security.js";
 
 function saveChatIndex(chats: FormattedChat[]): void {
   ensurePrivateDir(DATA_DIR);
@@ -80,7 +80,8 @@ function resolveConversationId(idOrShort: string): string {
 
 function printMessages(msgs: FormattedMessage[]): void {
   for (const m of msgs) {
-    console.log(`${chalk.green(m.time)} ${chalk.bold(m.sender)}`);
+    const where = m.chat ? ` ${chalk.dim("in")} ${chalk.cyan(m.chat)}` : "";
+    console.log(`${chalk.green(m.time)} ${chalk.bold(m.sender)}${where}`);
     console.log(`  ${m.body}`);
     console.log();
   }
@@ -203,25 +204,8 @@ export function createProgram(): Command {
     .action(async (query: string, opts) => {
       const client = await getSearchClient();
       const data = await searchMessages(client, query, Number(opts.limit));
-
-      const results: { sender: string; preview: string }[] = [];
-      for (const entitySet of (data.entitySets as Record<string, unknown>[]) ??
-        []) {
-        for (const resultSet of (entitySet.resultSets as Record<
-          string,
-          unknown
-        >[]) ?? []) {
-          for (const hit of (resultSet.results as Record<string, unknown>[]) ??
-            []) {
-            const body = stripHtml((hit.preview as string) ?? "");
-            const extensions = (hit.extensions as Record<string, string>) ?? {};
-            const sender =
-              extensions.Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String ??
-              "";
-            results.push({ sender: sanitizeTerminal(sender), preview: body });
-          }
-        }
-      }
+      const results = parseSearchResults(data);
+      const chatNames = new Map(loadChatIndex().map((c) => [c.id, c.name]));
 
       if (results.length === 0) {
         console.log("No results found.");
@@ -229,10 +213,12 @@ export function createProgram(): Command {
       }
       for (let i = 0; i < results.length; i++) {
         const r = results[i];
+        const chat = chatNames.get(r.conversationId);
+        const where = chat ? ` ${chalk.dim("in")} ${chalk.cyan(chat)}` : "";
         console.log(
-          `${chalk.cyan(`${i + 1}.`)} ${chalk.bold(r.sender || "Unknown")}`,
+          `${chalk.cyan(`${i + 1}.`)} ${chalk.green(r.time)} ${chalk.bold(r.sender || "Unknown")}${where}`,
         );
-        console.log(`   ${r.preview.slice(0, 120)}`);
+        console.log(`   ${r.preview.slice(0, 200).replace(/\n/g, "\n   ")}`);
         console.log();
       }
     });

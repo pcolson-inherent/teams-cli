@@ -11,6 +11,7 @@ import {
   getConversationType,
   makeShortId,
   parseRecordings,
+  parseSearchResults,
   secondsToVtt,
   stripHtml,
   timeToSeconds,
@@ -426,5 +427,134 @@ describe("terminal sanitising", () => {
     });
     expect(msg?.sender).toBe("Eve[2J");
     expect(msg?.body).toBe("hi]52;c;ZXZpbA== there");
+  });
+});
+
+describe("HTML entities", () => {
+  it("decodes named and numeric entities after stripping tags", () => {
+    expect(
+      stripHtml(
+        "<p>a&nbsp;b &quot;c&quot; &amp;lt;d&amp;gt; &#233;&#x2014;</p>",
+      ),
+    ).toBe('a b "c" &lt;d&gt; é—');
+  });
+
+  it("keeps escaped markup as text instead of stripping it", () => {
+    expect(stripHtml("&lt;b&gt;bold&lt;/b&gt;")).toBe("<b>bold</b>");
+  });
+
+  it("cannot smuggle control characters through numeric entities", () => {
+    expect(stripHtml("x&#27;[2Jy&#x1b;z")).toBe("x[2Jyz");
+  });
+
+  it("turns <br> and paragraph ends into newlines", () => {
+    expect(stripHtml("<p>one</p><p>two<br>three</p>")).toBe("one\ntwo\nthree");
+  });
+});
+
+describe("formatMessage on activity-feed items", () => {
+  const mention = (activity: unknown) => ({
+    messagetype: "RichText/Html",
+    imdisplayname: "",
+    content: "<p>hello</p>",
+    properties: { activity },
+  });
+
+  it("uses the activity's sender and source chat", () => {
+    const msg = formatMessage(
+      mention({
+        sourceUserImDisplayName: "Alice Example",
+        sourceThreadTopic: "General",
+        activityContext: { ClumpTitle: "Platform Team" },
+      }),
+    );
+    expect(msg?.sender).toBe("Alice Example");
+    expect(msg?.chat).toBe("Platform Team > General");
+  });
+
+  it("accepts the activity as a JSON string", () => {
+    const msg = formatMessage(
+      mention(
+        JSON.stringify({
+          sourceUserImDisplayName: "Bob",
+          sourceThreadTopic: "Ops",
+        }),
+      ),
+    );
+    expect(msg?.sender).toBe("Bob");
+    expect(msg?.chat).toBe("Ops");
+  });
+
+  it("leaves chat unset for ordinary messages", () => {
+    const msg = formatMessage({
+      messagetype: "RichText/Html",
+      imdisplayname: "Carol",
+      content: "hi",
+    });
+    expect(msg?.sender).toBe("Carol");
+    expect(msg?.chat).toBeUndefined();
+  });
+});
+
+describe("parseSearchResults", () => {
+  it("reads the PascalCase response shape", () => {
+    const hits = parseSearchResults({
+      EntitySets: [
+        {
+          ResultSets: [
+            {
+              Results: [
+                {
+                  HitHighlightedSummary: "<c0>ignored</c0>",
+                  Source: {
+                    Preview: "upgrade&nbsp;keycloak",
+                    DateTimeSent: "2026-01-02T03:04:00Z",
+                    ClientConversationId: "19:abc@thread.v2",
+                    From: { EmailAddress: { Name: "Dana" } },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(hits).toEqual([
+      {
+        time: "2026-01-02 03:04",
+        sender: "Dana",
+        preview: "upgrade keycloak",
+        conversationId: "19:abc@thread.v2",
+      },
+    ]);
+  });
+
+  it("still reads the legacy camelCase shape", () => {
+    const hits = parseSearchResults({
+      entitySets: [
+        {
+          resultSets: [
+            {
+              results: [
+                {
+                  preview: "<p>hi</p>",
+                  extensions: {
+                    Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String:
+                      "8:orgid:x",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(hits[0].sender).toBe("8:orgid:x");
+    expect(hits[0].preview).toBe("hi");
+  });
+
+  it("returns nothing for an empty or unexpected response", () => {
+    expect(parseSearchResults({})).toEqual([]);
+    expect(parseSearchResults({ EntitySets: "nope" })).toEqual([]);
   });
 });

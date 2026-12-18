@@ -1,14 +1,50 @@
 import { isSharepointHost, sanitizeTerminal } from "./security.js";
 
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+// Decode the HTML entities Teams emits (named + numeric). Done in one pass so
+// "&amp;lt;" becomes "&lt;" (not "<"). Unknown entities are left as-is.
+export function decodeEntities(text: string): string {
+  return text.replace(
+    /&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi,
+    (match, ent: string) => {
+      if (ent[0] === "#") {
+        const code =
+          ent[1] === "x" || ent[1] === "X"
+            ? Number.parseInt(ent.slice(2), 16)
+            : Number.parseInt(ent.slice(1), 10);
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+      return NAMED_ENTITIES[ent.toLowerCase()] ?? match;
+    },
+  );
+}
+
 export function stripHtml(text: string): string {
-  let result = text;
+  // Line breaks and paragraph ends become newlines before tags are removed.
+  let result = text.replace(/<br\s*\/?>|<\/p>/gi, "\n");
   let prev = "";
   // Repeatedly strip tags until no more remain (handles nested/partial tags)
   while (result !== prev) {
     prev = result;
     result = result.replace(/<[^>]+>/g, "");
   }
-  return sanitizeTerminal(result).trim();
+  // Decode entities after stripping tags (so "&lt;b&gt;" stays text) and
+  // sanitise after decoding (so "&#27;" cannot smuggle an escape character).
+  result = decodeEntities(result).replace(/\u00a0/g, " ");
+  return sanitizeTerminal(result)
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function formatTimestamp(ts: string | null | undefined): string {
@@ -133,6 +169,36 @@ export interface FormattedMessage {
   sender: string;
   body: string;
   id: string;
+  // Where the message came from; set for activity-feed items (mentions,
+  // notifications), whose own conversation is a system feed.
+  chat?: string;
+}
+
+// Activity-feed items carry the real sender and source thread in
+// `properties.activity` (an object, or a JSON string in some responses).
+function activityProps(
+  msg: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const props = (msg.properties as Record<string, unknown>) ?? {};
+  const raw = props.activity;
+  if (!raw) return null;
+  if (typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function activityChatName(activity: Record<string, unknown>): string {
+  const ctx = (activity.activityContext as Record<string, unknown>) ?? {};
+  const topic = String(activity.sourceThreadTopic ?? "").trim();
+  const clump = String(ctx.ClumpTitle ?? "").trim();
+  if (topic && clump && topic !== clump) return `${clump} > ${topic}`;
+  return topic || clump;
 }
 
 export function formatMessage(
@@ -141,16 +207,28 @@ export function formatMessage(
   const msgType = (msg.messagetype as string) ?? "";
   if (!["RichText/Html", "Text", "RichText"].includes(msgType)) return null;
 
-  const sender = sanitizeTerminal((msg.imdisplayname as string) ?? "Unknown");
+  const activity = activityProps(msg);
+  const sender = sanitizeTerminal(
+    String(
+      msg.imdisplayname ||
+        activity?.sourceUserImDisplayName ||
+        (activity?.activityContext as Record<string, unknown> | undefined)
+          ?.parentMessageUserImDisplayName ||
+        "Unknown",
+    ),
+  );
   const content = stripHtml((msg.content as string) ?? "");
   if (!content) return null;
 
-  return {
+  const result: FormattedMessage = {
     time: formatTimestamp(msg.originalarrivaltime as string),
     sender,
     body: content,
     id: (msg.id as string) ?? "",
   };
+  const chat = activity ? sanitizeTerminal(activityChatName(activity)) : "";
+  if (chat) result.chat = chat;
+  return result;
 }
 
 export interface FormattedPerson {
@@ -356,4 +434,65 @@ export function formatMember(member: Record<string, unknown>): FormattedMember {
   else if (mri.startsWith("8:orgid:")) memberType = "User";
 
   return { name: name || mri, role, type: memberType, mri };
+}
+
+export interface SearchHit {
+  time: string;
+  sender: string;
+  preview: string;
+  conversationId: string;
+}
+
+// Read a key in either casing: Substrate search has answered with camelCase
+// (`entitySets`) and, more recently, PascalCase (`EntitySets`).
+function pick(obj: Record<string, unknown>, key: string): unknown {
+  return obj[key] ?? obj[key[0].toUpperCase() + key.slice(1)];
+}
+
+function asList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+}
+
+export function parseSearchResults(data: Record<string, unknown>): SearchHit[] {
+  const hits: SearchHit[] = [];
+  for (const entitySet of asList(pick(data, "entitySets"))) {
+    for (const resultSet of asList(pick(entitySet, "resultSets"))) {
+      for (const hit of asList(pick(resultSet, "results"))) {
+        const source = (pick(hit, "source") as Record<string, unknown>) ?? {};
+        const from =
+          ((pick(source, "from") ?? pick(source, "sender")) as
+            | Record<string, unknown>
+            | undefined) ?? {};
+        const email =
+          (pick(from, "emailAddress") as Record<string, unknown>) ?? {};
+        const extensions =
+          ((pick(hit, "extensions") ?? pick(source, "extensions")) as
+            | Record<string, unknown>
+            | undefined) ?? {};
+        const legacySender =
+          extensions.Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String;
+
+        const preview = String(
+          pick(hit, "preview") ??
+            pick(source, "preview") ??
+            pick(hit, "hitHighlightedSummary") ??
+            "",
+        );
+        hits.push({
+          time: formatTimestamp(
+            (pick(source, "dateTimeSent") ??
+              pick(source, "dateTimeReceived")) as string | undefined,
+          ),
+          sender: sanitizeTerminal(
+            String(pick(email, "name") ?? legacySender ?? ""),
+          ),
+          preview: stripHtml(preview),
+          conversationId: sanitizeTerminal(
+            String(pick(source, "clientConversationId") ?? ""),
+          ),
+        });
+      }
+    }
+  }
+  return hits;
 }
