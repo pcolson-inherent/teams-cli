@@ -13,6 +13,8 @@ Running `teams logout` removes all stored tokens and the browser profile directo
 ## Credential storage
 
 - Tokens are stored locally at `~/.teams-cli/tokens.json` and are never logged, printed, or transmitted to any service other than Microsoft's APIs
+- `~/.teams-cli/` and the browser profile are created `0700`; `tokens.json` and `last_chats.json` (chat names and message previews) are written `0600` via an atomic temp-file rename. A `tokens.json` left world-readable by an older version is tightened to `0600` on the next load. Downloaded transcripts are written `0600`
+- `teams logout` removes the tokens, the chat index and the browser profile
 - The `~/.teams-cli/` directory is gitignored to prevent accidental commits to version control
 - Token lifetimes are governed by the organisation's Entra ID policy, limiting the window of validity
 
@@ -22,7 +24,17 @@ Running `teams logout` removes all stored tokens and the browser profile directo
 - Bearer tokens are transmitted only in the `Authorization` header over TLS
 - No sensitive data is sent to third-party services — all requests go directly to Microsoft endpoints
 
+## Token scoping
+
+- Each API client attaches its bearer token only to its own host (plus, for chatsvc, the Microsoft Teams hosts in `CHAT_TRUSTED_HOSTS`). An absolute URL handed back by a server (sync URL, temporary download URL) on any other host is fetched **without** the `Authorization` header
+- Requests to anything other than `https://` are refused
+- Recording links found in chat messages are attacker-controllable: only `https` links on a `<tenant>.sharepoint.com` host are accepted, before the headless browser is pointed at them or a SharePoint token is requested
+
 ## Input handling
+
+- Conversation IDs are validated before being placed in API paths (no `/`, `\`, `?`, `#`, `%`, whitespace, control characters or `..`); the activity feed name is checked against an allowlist
+- Message bodies, display names, chat topics and other server-provided strings are stripped of terminal control characters (ANSI/OSC escapes) and Unicode bidi overrides before being printed
+- `teams dm` refuses to send when a name matches several people, instead of guessing
 
 - API request bodies are constructed using structured JSON serialization, preventing malformed payloads
 - URL parameters are encoded via `URLSearchParams`

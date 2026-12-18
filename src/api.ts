@@ -1,13 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { ApiClient } from "./client.js";
+import { assertSafeConversationId } from "./security.js";
 
 function randomClientMessageId(): string {
-  const min = 10n ** 18n;
-  const max = 10n ** 19n - 1n;
-  const range = max - min;
-  const rand = BigInt(Math.floor(Math.random() * Number(range)));
-  return (min + rand).toString();
+  // 19-digit decimal, first digit non-zero, from a CSPRNG.
+  const bytes = randomBytes(8);
+  const rand = bytes.readBigUInt64BE() % (9n * 10n ** 18n);
+  return (10n ** 18n + rand).toString();
 }
+
+const convPath = (id: string) => assertSafeConversationId(id);
 
 async function assertOk(resp: Response): Promise<void> {
   if (!resp.ok) {
@@ -40,7 +42,7 @@ export async function getConversation(
 ): Promise<Record<string, unknown>> {
   const params = new URLSearchParams({ view: "msnp24Equivalent" });
   const resp = await client.fetch(
-    `${client.baseUrl}/conversations/${conversationId}?${params}`,
+    `${client.baseUrl}/conversations/${convPath(conversationId)}?${params}`,
   );
   return (await jsonOrThrow(resp)) as Record<string, unknown>;
 }
@@ -55,7 +57,7 @@ export async function getMessages(
     pageSize: String(pageSize),
   });
   const resp = await client.fetch(
-    `${client.baseUrl}/conversations/${conversationId}/messages?${params}`,
+    `${client.baseUrl}/conversations/${convPath(conversationId)}/messages?${params}`,
   );
   const data = (await jsonOrThrow(resp)) as Record<string, unknown>;
   return (data.messages as Record<string, unknown>[]) ?? [];
@@ -68,7 +70,7 @@ export async function sendMessage(
 ): Promise<Record<string, unknown>> {
   const clientMsgId = randomClientMessageId();
   const resp = await client.fetch(
-    `${client.baseUrl}/conversations/${conversationId}/messages`,
+    `${client.baseUrl}/conversations/${convPath(conversationId)}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -88,7 +90,9 @@ export async function getThreadMembers(
   conversationId: string,
 ): Promise<Record<string, unknown>[]> {
   const threadsBase = client.baseUrl.replace("/users/ME", "");
-  const resp = await client.fetch(`${threadsBase}/threads/${conversationId}`);
+  const resp = await client.fetch(
+    `${threadsBase}/threads/${convPath(conversationId)}`,
+  );
   const data = (await jsonOrThrow(resp)) as Record<string, unknown>;
   return (data.members as Record<string, unknown>[]) ?? [];
 }
@@ -111,7 +115,7 @@ export async function markAsRead(
   const horizon = `${messageId};${messageVersion};${clientMessageId}`;
   const params = new URLSearchParams({ name: "consumptionhorizon" });
   const resp = await client.fetch(
-    `${client.baseUrl}/conversations/${conversationId}/properties?${params}`,
+    `${client.baseUrl}/conversations/${convPath(conversationId)}/properties?${params}`,
     {
       method: "PUT",
       headers: { "Content-Type": "text/json" },
@@ -251,7 +255,7 @@ export async function pollMessages(
       startTime: String(Date.now()),
     });
     resp = await client.fetch(
-      `${client.baseUrl}/conversations/${conversationId}/messages?${params}`,
+      `${client.baseUrl}/conversations/${convPath(conversationId)}/messages?${params}`,
     );
   }
   const data = (await jsonOrThrow(resp)) as Record<string, unknown>;
@@ -324,7 +328,7 @@ export async function getTranscriptMetadata(
     $expand: "media/transcripts",
   });
   const resp = await stream.fetch(
-    `/_api/v2.1/drives/${driveId}/items/${itemId}?${params}`,
+    `/_api/v2.1/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}?${params}`,
   );
   const data = (await jsonOrThrow(resp)) as Record<string, unknown>;
 

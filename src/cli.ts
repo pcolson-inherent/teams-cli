@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import chalk from "chalk";
@@ -19,9 +19,16 @@ import {
   searchPeople,
   sendMessage,
 } from "./api.js";
-import { getMyMri, login, logout } from "./auth.js";
+import {
+  ensurePrivateDir,
+  getMyMri,
+  login,
+  logout,
+  writePrivateFile,
+} from "./auth.js";
 import { getChatClient, getSearchClient, getStreamClient } from "./client.js";
 import {
+  ACTIVITY_FEEDS,
   DATA_DIR,
   DEFAULT_TRANSCRIPT_FORMAT,
   LAST_CHATS_FILE,
@@ -40,10 +47,11 @@ import {
   stripHtml,
   transcriptFilename,
 } from "./formatting.js";
+import { assertSafeConversationId, sanitizeTerminal } from "./security.js";
 
 function saveChatIndex(chats: FormattedChat[]): void {
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(LAST_CHATS_FILE, JSON.stringify(chats, null, 2));
+  ensurePrivateDir(DATA_DIR);
+  writePrivateFile(LAST_CHATS_FILE, JSON.stringify(chats, null, 2));
 }
 
 function loadChatIndex(): FormattedChat[] {
@@ -52,7 +60,14 @@ function loadChatIndex(): FormattedChat[] {
 }
 
 function resolveConversationId(idOrShort: string): string {
-  if (idOrShort.includes(":")) return idOrShort;
+  if (idOrShort.includes(":")) {
+    try {
+      return assertSafeConversationId(idOrShort);
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exit(1);
+    }
+  }
   const chats = loadChatIndex();
   for (const c of chats) {
     if (c.short_id === idOrShort) return c.id;
@@ -203,7 +218,7 @@ export function createProgram(): Command {
             const sender =
               extensions.Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String ??
               "";
-            results.push({ sender, preview: body });
+            results.push({ sender: sanitizeTerminal(sender), preview: body });
           }
         }
       }
@@ -235,6 +250,12 @@ export function createProgram(): Command {
     )
     .option("-n, --limit <number>", "Number of items", "20")
     .action(async (opts) => {
+      if (!ACTIVITY_FEEDS.includes(opts.feed)) {
+        console.error(
+          `Invalid feed '${opts.feed}'. Use ${ACTIVITY_FEEDS.join(", ")}.`,
+        );
+        process.exit(1);
+      }
       const client = await getChatClient();
       const raw = await getActivity(client, opts.feed, Number(opts.limit));
       const msgs = raw
@@ -296,19 +317,26 @@ export function createProgram(): Command {
           process.exit(1);
         }
 
+        // Never guess the recipient: a wrong first match would deliver the
+        // message to the wrong person.
         if (results.length > 1) {
-          console.log(chalk.yellow(`Multiple matches for '${user}':`));
+          console.error(chalk.yellow(`Multiple matches for '${user}':`));
           for (let i = 0; i < results.length; i++) {
-            const emails = (results[i].EmailAddresses as string[]) ?? [];
-            console.log(
-              `  ${i + 1}. ${results[i].DisplayName ?? "?"} (${emails[0] ?? ""})`,
-            );
+            const p = formatPerson(results[i]);
+            console.error(`  ${i + 1}. ${p.name || "?"} (${p.email}) ${p.mri}`);
           }
-          console.log(chalk.green("Using first match."));
+          console.error(
+            "Nothing sent. Re-run with the exact email or the MRI (8:orgid:...).",
+          );
+          process.exit(1);
         }
 
         theirMri = (results[0].MRI as string) ?? "";
-        const name = (results[0].DisplayName as string) ?? user;
+        if (!theirMri.startsWith("8:")) {
+          console.error(`No usable user ID found for '${user}'. Nothing sent.`);
+          process.exit(1);
+        }
+        const name = formatPerson(results[0]).name || user;
         console.log(`Sending DM to ${chalk.bold(name)}...`);
       }
 
@@ -440,7 +468,8 @@ export function createProgram(): Command {
       const outPath = resolve(
         opts.output ?? transcriptFilename(recording.name, format),
       );
-      writeFileSync(outPath, output);
+      // Meeting transcripts are sensitive: keep them private to the user.
+      writeFileSync(outPath, output, { mode: 0o600 });
       console.log(`${chalk.green("Saved transcript:")} ${outPath}`);
     });
 
