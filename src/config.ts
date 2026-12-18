@@ -26,4 +26,14 @@ export const DEFAULT_MESSAGE_PAGE_SIZE = 20;
 export const DEFAULT_SEARCH_SIZE = 25;
 export const DEFAULT_TRANSCRIPT_FORMAT = "vtt";
 
+// Hosts (besides the chatsvc base host) that may receive the chat token, e.g.
+// when chatsvc hands back an absolute sync URL on a regional host.
+export const CHAT_TRUSTED_HOSTS = [
+  "teams.cloud.microsoft",
+  ".teams.cloud.microsoft",
+  ".teams.microsoft.com",
+];
+
+export const ACTIVITY_FEEDS = ["notifications", "mentions", "calllogs"];
+
 export const TEAMS_URL = "https://teams.cloud.microsoft/";

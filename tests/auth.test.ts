@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +19,7 @@ vi.mock("../src/config.js", () => {
   return {
     DATA_DIR: dir,
     TOKENS_FILE: join(dir, "tokens.json"),
+    LAST_CHATS_FILE: join(dir, "last_chats.json"),
     BROWSER_PROFILE_DIR: join(dir, "browser-profile"),
     TOKEN_AUDIENCES: {
       ic3: "ic3.teams.office.com",
@@ -55,7 +62,8 @@ describe("saveTokens / loadTokens", () => {
     };
     saveTokens(data);
     const loaded = loadTokens();
-    expect((loaded?.ic3 as { secret: string }).secret).toBe("tok123");
+    expect(loaded).not.toBeNull();
+    expect((loaded!.ic3 as { secret: string }).secret).toBe("tok123");
   });
   it("returns null when missing", () => {
     // Remove the test dir so tokens file doesn't exist
@@ -178,5 +186,30 @@ describe("logout", () => {
   it("does not throw when nothing to remove", () => {
     if (existsSync(testDir)) rmSync(testDir, { recursive: true });
     expect(() => logout()).not.toThrow();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("file permissions", () => {
+  const mode = (p: string) => statSync(p).mode & 0o777;
+
+  it("writes tokens.json as 0600 inside a 0700 directory", () => {
+    rmSync(testDir, { recursive: true });
+    saveTokens({ ic3: { secret: "x", expires_on: "9999999999" } });
+    expect(mode(join(testDir, "tokens.json"))).toBe(0o600);
+    expect(mode(testDir)).toBe(0o700);
+  });
+
+  it("tightens an existing world-readable tokens.json on load", () => {
+    const file = join(testDir, "tokens.json");
+    writeFileSync(file, "{}", { mode: 0o644 });
+    loadTokens();
+    expect(mode(file)).toBe(0o600);
+  });
+
+  it("logout also removes the chat index", () => {
+    const index = join(testDir, "last_chats.json");
+    writeFileSync(index, "[]");
+    logout();
+    expect(existsSync(index)).toBe(false);
   });
 });

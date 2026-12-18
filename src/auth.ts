@@ -1,13 +1,16 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import {
   BROWSER_PROFILE_DIR,
   DATA_DIR,
+  LAST_CHATS_FILE,
   REGION_KEY_PATTERN,
   TEAMS_URL,
   TOKEN_AUDIENCES,
@@ -28,17 +31,38 @@ export interface TokenStore {
 
 export function logout(): void {
   if (existsSync(TOKENS_FILE)) rmSync(TOKENS_FILE);
+  // The chat index holds chat names and message previews.
+  if (existsSync(LAST_CHATS_FILE)) rmSync(LAST_CHATS_FILE);
   if (existsSync(BROWSER_PROFILE_DIR))
     rmSync(BROWSER_PROFILE_DIR, { recursive: true });
 }
 
+// Create a directory readable only by the current user (0700). Tightens the
+// mode of a pre-existing directory too: earlier versions created it 0755.
+export function ensurePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(dir, 0o700);
+}
+
+// Write a file readable only by the current user (0600). The content goes to a
+// temp file created 0600 and is renamed into place, so it is never readable by
+// others, not even briefly, and a crash mid-write cannot truncate the file.
+export function writePrivateFile(path: string, content: string): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, content, { mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
+}
+
 export function saveTokens(tokens: TokenStore): void {
-  mkdirSync(DATA_DIR, { recursive: true });
-  writeFileSync(TOKENS_FILE, JSON.stringify(tokens, null, 2));
+  ensurePrivateDir(DATA_DIR);
+  writePrivateFile(TOKENS_FILE, JSON.stringify(tokens, null, 2));
 }
 
 export function loadTokens(): TokenStore | null {
   if (!existsSync(TOKENS_FILE)) return null;
+  // Files written by earlier versions were world-readable (0644).
+  if (process.platform !== "win32") chmodSync(TOKENS_FILE, 0o600);
   return JSON.parse(readFileSync(TOKENS_FILE, "utf-8"));
 }
 
@@ -170,7 +194,8 @@ async function tryRefresh(): Promise<boolean> {
   }
 
   try {
-    mkdirSync(BROWSER_PROFILE_DIR, { recursive: true });
+    ensurePrivateDir(DATA_DIR);
+    ensurePrivateDir(BROWSER_PROFILE_DIR);
     const context = await playwright.chromium.launchPersistentContext(
       BROWSER_PROFILE_DIR,
       { headless: true },
@@ -219,7 +244,8 @@ async function acquireSharepointToken(
 
   let context: import("playwright").BrowserContext | undefined;
   try {
-    mkdirSync(BROWSER_PROFILE_DIR, { recursive: true });
+    ensurePrivateDir(DATA_DIR);
+    ensurePrivateDir(BROWSER_PROFILE_DIR);
     context = await playwright.chromium.launchPersistentContext(
       BROWSER_PROFILE_DIR,
       { headless: true },
@@ -347,7 +373,8 @@ export async function login(): Promise<TokenStore> {
   }
 
   const tokens: TokenStore = {};
-  mkdirSync(BROWSER_PROFILE_DIR, { recursive: true });
+  ensurePrivateDir(DATA_DIR);
+  ensurePrivateDir(BROWSER_PROFILE_DIR);
 
   const context = await playwright.chromium.launchPersistentContext(
     BROWSER_PROFILE_DIR,

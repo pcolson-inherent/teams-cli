@@ -325,6 +325,16 @@ describe("parseRecordings", () => {
     expect(parseRecordings(messages)).toHaveLength(0);
   });
 
+  it.each([
+    "https://evil.example/?x=sharepoint.com",
+    "https://contoso.sharepoint.com.evil.example/a",
+    "http://contoso.sharepoint.com/a",
+    "https://user:pw@contoso.sharepoint.com/a",
+    "https://contoso.sharepoint.com:8443/a",
+  ])("rejects a link that is not https on a SharePoint host: %s", (href) => {
+    expect(parseRecordings([recordingMsg(href)])).toHaveLength(0);
+  });
+
   it("de-duplicates repeated recording messages for the same file", () => {
     const href = "https://contoso-my.sharepoint.com/:v:/p/user/SAME";
     expect(
@@ -404,5 +414,17 @@ describe("transcriptFilename", () => {
   });
   it("falls back when the name is empty", () => {
     expect(transcriptFilename("", "vtt")).toBe("recording_transcript.vtt");
+  });
+});
+
+describe("terminal sanitising", () => {
+  it("strips ANSI/OSC escape sequences and bidi overrides from bodies and senders", () => {
+    const msg = formatMessage({
+      messagetype: "RichText/Html",
+      imdisplayname: "Eve\u001b[2J",
+      content: "<p>hi\u001b]52;c;ZXZpbA==\u0007 there\u202e</p>",
+    });
+    expect(msg?.sender).toBe("Eve[2J");
+    expect(msg?.body).toBe("hi]52;c;ZXZpbA== there");
   });
 });

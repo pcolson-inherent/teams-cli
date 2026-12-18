@@ -48,7 +48,7 @@ This is a TypeScript CLI for Microsoft Teams that talks directly to the internal
 - Login uses a **persistent browser profile** (`~/.teams-cli/browser-profile/`) so session cookies survive for silent token refresh
 - Expired tokens are automatically refreshed via headless Playwright before each command — no user interaction unless the session itself has expired
 - Playwright is dynamically imported at runtime (`await import("playwright")`) so it's not required at install time
-- Native `fetch` is used for all HTTP calls (no external HTTP library needed with Node 18+)
+- Native `fetch` is used for all HTTP calls (no external HTTP library needed; Node 22.12+ required by chalk 6 / commander 15)
 - **Meeting transcripts** (`recordings`/`transcript` commands) use the SharePoint Stream API, not Graph:
   - `parseRecordings()` (formatting.ts) scans a meeting chat's messages for embedded SharePoint URLs (`.mp4` or `stream.aspx?id=`), normalizing Stream playback links to the underlying file path and deriving the host from the URL
   - `resolveDriveItem()` turns a file URL into `{driveId, itemId}` via `GET /_api/v2.0/shares/u!{base64url(url)}/driveItem`

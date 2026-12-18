@@ -1,3 +1,5 @@
+import { isSharepointHost, sanitizeTerminal } from "./security.js";
+
 export function stripHtml(text: string): string {
   let result = text;
   let prev = "";
@@ -6,7 +8,7 @@ export function stripHtml(text: string): string {
     prev = result;
     result = result.replace(/<[^>]+>/g, "");
   }
-  return result.trim();
+  return sanitizeTerminal(result).trim();
 }
 
 export function formatTimestamp(ts: string | null | undefined): string {
@@ -29,11 +31,11 @@ export function getConversationDisplayName(
   conv: Record<string, unknown>,
 ): string {
   const threadProps = (conv.threadProperties as Record<string, string>) ?? {};
-  const topic = threadProps.topic ?? "";
+  const topic = sanitizeTerminal(threadProps.topic ?? "");
   if (topic.trim()) return topic.trim();
 
   const lastMsg = (conv.lastMessage as Record<string, string>) ?? {};
-  const sender = lastMsg.imdisplayname ?? "";
+  const sender = sanitizeTerminal(lastMsg.imdisplayname ?? "");
   if (sender) return `Chat with ${sender}`;
 
   const convId = (conv.id as string) ?? "";
@@ -100,7 +102,9 @@ export function formatChatList(
 
     const lastMsg = (conv.lastMessage as Record<string, unknown>) ?? {};
     const lastBody = stripHtml((lastMsg.content as string) ?? "");
-    const lastSender = (lastMsg.imdisplayname as string) ?? "";
+    const lastSender = sanitizeTerminal(
+      (lastMsg.imdisplayname as string) ?? "",
+    );
     const lastTime = formatTimestamp(lastMsg.originalarrivaltime as string);
 
     let preview = "";
@@ -137,7 +141,7 @@ export function formatMessage(
   const msgType = (msg.messagetype as string) ?? "";
   if (!["RichText/Html", "Text", "RichText"].includes(msgType)) return null;
 
-  const sender = (msg.imdisplayname as string) ?? "Unknown";
+  const sender = sanitizeTerminal((msg.imdisplayname as string) ?? "Unknown");
   const content = stripHtml((msg.content as string) ?? "");
   if (!content) return null;
 
@@ -161,14 +165,15 @@ export interface FormattedPerson {
 
 export function formatPerson(person: Record<string, unknown>): FormattedPerson {
   const emails = (person.EmailAddresses as string[]) ?? [];
+  const str = (v: unknown) => sanitizeTerminal(typeof v === "string" ? v : "");
   return {
-    name: (person.DisplayName as string) ?? "",
-    email: emails[0] ?? "",
-    mri: (person.MRI as string) ?? "",
-    title: (person.JobTitle as string) ?? "",
-    department: (person.Department as string) ?? "",
-    company: (person.CompanyName as string) ?? "",
-    type: (person.PeopleSubtype as string) ?? "",
+    name: str(person.DisplayName),
+    email: str(emails[0]),
+    mri: str(person.MRI),
+    title: str(person.JobTitle),
+    department: str(person.Department),
+    company: str(person.CompanyName),
+    type: str(person.PeopleSubtype),
   };
 }
 
@@ -217,19 +222,25 @@ export function parseRecordings(
     const xml = (msg.content as string) ?? "";
 
     const fileUrl = matchAttr(xml, /<a\s+href="([^"]*)"/i);
-    if (!fileUrl || !/sharepoint\.com/i.test(fileUrl)) continue;
-    if (seen.has(fileUrl)) continue;
-    seen.add(fileUrl);
+    if (!fileUrl || seen.has(fileUrl)) continue;
 
-    let host = "";
+    // The link is message content, so anyone in the chat controls it. Only
+    // accept https links to a real SharePoint tenant host: the host is later
+    // opened in the signed-in browser profile and sent a bearer token.
+    let parsed: URL;
     try {
-      host = new URL(fileUrl).host;
+      parsed = new URL(fileUrl);
     } catch {
       continue;
     }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+      continue;
+    if (!isSharepointHost(parsed.host)) continue;
+    const host = parsed.host;
+    seen.add(fileUrl);
 
     results.push({
-      name: recordingName(xml, fileUrl),
+      name: sanitizeTerminal(recordingName(xml, fileUrl)),
       date: formatTimestamp(msg.originalarrivaltime as string),
       fileUrl,
       host,
@@ -336,9 +347,9 @@ export interface FormattedMember {
 }
 
 export function formatMember(member: Record<string, unknown>): FormattedMember {
-  const mri = (member.id as string) ?? "";
-  const name = (member.friendlyName as string) ?? "";
-  const role = (member.role as string) ?? "User";
+  const mri = sanitizeTerminal((member.id as string) ?? "");
+  const name = sanitizeTerminal((member.friendlyName as string) ?? "");
+  const role = sanitizeTerminal((member.role as string) ?? "User");
 
   let memberType = "Other";
   if (mri.startsWith("28:")) memberType = "Bot";
