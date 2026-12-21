@@ -100,6 +100,8 @@ function findMsalToken(
     const scopes = (parts[6] ?? "").split(" ");
     if (!scopes.some((s) => s.toLowerCase().startsWith(prefix))) continue;
     const data = JSON.parse(localStorage.getItem(key)!);
+    // MSAL keeps expired entries around; only a live token is useful.
+    if (Number(data.expiresOn) <= Date.now() / 1000 + 60) continue;
     return { secret: data.secret, expires_on: data.expiresOn };
   }
   return null;
@@ -129,8 +131,15 @@ async function waitForToken(
           const parts = key.split("|");
           if (parts[3]?.toLowerCase() !== "accesstoken") continue;
           const scopes = (parts[6] ?? "").split(" ");
-          if (scopes.some((s) => s.toLowerCase().startsWith(prefix)))
-            return true;
+          if (!scopes.some((s) => s.toLowerCase().startsWith(prefix))) continue;
+          // Ignore stale entries left by an earlier session: wait for a
+          // token that is still valid for at least a minute.
+          try {
+            const data = JSON.parse(localStorage.getItem(key) ?? "{}");
+            if (Number(data.expiresOn) > Date.now() / 1000 + 60) return true;
+          } catch {
+            // malformed entry
+          }
         }
         return false;
       }, audience);
